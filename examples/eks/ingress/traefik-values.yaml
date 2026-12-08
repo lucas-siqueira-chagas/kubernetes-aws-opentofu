@@ -1,0 +1,67 @@
+# EN-US: Traefik runs behind the ALB: ClusterIP service (no extra NLB), Gateway API enabled,
+# two replicas with a PDB, and a preStop pause so the ALB deregisters pods before they stop.
+# PT-BR: O Traefik roda atrás do ALB: service ClusterIP (sem NLB extra), Gateway API habilitada,
+# duas réplicas com PDB e uma pausa no preStop para o ALB desregistrar o pod antes de ele parar.
+deployment:
+  replicas: 2
+  terminationGracePeriodSeconds: 60
+  lifecycle:
+    preStop:
+      sleep:
+        seconds: 20
+
+podDisruptionBudget:
+  enabled: true
+  maxUnavailable: 1
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    memory: 256Mi
+
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: ScheduleAnyway
+    labelSelector:
+      matchLabels:
+        app.kubernetes.io/name: traefik
+  - maxSkew: 1
+    topologyKey: topology.kubernetes.io/zone
+    whenUnsatisfiable: ScheduleAnyway
+    labelSelector:
+      matchLabels:
+        app.kubernetes.io/name: traefik
+
+service:
+  spec:
+    type: ClusterIP
+
+providers:
+  kubernetesGateway:
+    enabled: true
+
+# EN-US: Lets HTTPRoutes from any namespace attach to the default Gateway.
+# PT-BR: Permite que HTTPRoutes de qualquer namespace se liguem ao Gateway padrão.
+gateway:
+  listeners:
+    web:
+      namespacePolicy:
+        from: All
+
+# EN-US: Dashboard published through the ALB under /traefik (dashboard at /traefik/dashboard/).
+# It has no authentication of its own: access is limited by the ALB security group
+# (alb_allowed_cidrs / admin_cidrs). The /traefik base path keeps /api and /dashboard free for apps.
+# PT-BR: Dashboard publicado pelo ALB em /traefik (painel em /traefik/dashboard/).
+# Ele não tem autenticação própria: o acesso é limitado pelo security group do ALB
+# (alb_allowed_cidrs / admin_cidrs). O prefixo /traefik deixa /api e /dashboard livres para apps.
+api:
+  basePath: /traefik
+
+ingressRoute:
+  dashboard:
+    enabled: true
+    entryPoints: ["web"]
+    matchRule: PathPrefix(`/traefik`)
