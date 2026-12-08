@@ -1,28 +1,29 @@
 # AWS Kubernetes OpenTofu modules
 
-Este projeto contém dois módulos OpenTofu independentes:
+**English** | [Português](README.pt-BR.md)
 
-- `modules/eks`: cluster gerenciado pelo Amazon EKS, com nodes em sub-redes privadas.
-- `modules/kubeadm`: cluster Kubernetes autogerenciado via kubeadm em instâncias EC2.
+This project contains two independent OpenTofu modules:
 
-Cada módulo cria sua própria VPC. Para restringir o acesso público à API, informe
-`admin_cidrs` com os CIDRs de saída dos administradores (por exemplo,
-`["203.0.113.10/32"]`). `environment` é uma variável obrigatória e é usada na
-nomenclatura e nas tags; tamanho e disponibilidade são configurados por variáveis
-separadas.
+- `modules/eks`: a cluster managed by Amazon EKS, with nodes in private subnets.
+- `modules/kubeadm`: a self-managed Kubernetes cluster built with kubeadm on EC2 instances.
 
-## Requisitos
+Each module creates its own VPC. To restrict public access to the API, set
+`admin_cidrs` to the administrators' egress CIDRs (for example,
+`["203.0.113.10/32"]`). `environment` is a required variable used in resource
+names and tags. Size and availability are set through separate variables.
+
+## Requirements
 
 - OpenTofu >= 1.6
-- Credenciais AWS com permissões para criar VPC, EC2, IAM e os recursos do cluster
-- Região AWS com pelo menos duas zonas de disponibilidade
+- AWS credentials allowed to create VPC, EC2 and IAM resources, plus the cluster resources
+- An AWS region with at least two availability zones
 
-## Exemplos
+## Examples
 
-Os diretórios `examples/eks` e `examples/kubeadm` são raízes OpenTofu independentes.
-Em cada um, copie `terraform.tfvars.example` para `terraform.tfvars`, ajuste região,
-ambiente e `admin_cidrs` (troque o CIDR de exemplo pelo seu IP/rede de saída), e
-execute:
+`examples/eks` and `examples/kubeadm` are independent OpenTofu root modules.
+In each one, copy `terraform.tfvars.example` to `terraform.tfvars`, set the region,
+the environment and `admin_cidrs` (replace the example CIDR with your egress IP or
+network), and run:
 
 ```sh
 tofu init
@@ -30,82 +31,84 @@ tofu plan
 tofu apply
 ```
 
-Execute os comandos dentro do diretório do exemplo escolhido. Os exemplos usam
-valores de capacidade iniciais; ajuste-os por variáveis conforme o ambiente.
-No EKS, configure o kubeconfig com `aws eks update-kubeconfig --region <região>
---name <cluster_name>`. No kubeadm, acesse o control plane por Session Manager e
-consulte `/etc/kubernetes/admin.conf` para configurar um cliente Kubernetes
-administrativo.
+Run the commands inside the directory of the chosen example. The examples use
+starter capacity values; adjust them through variables for your environment.
+For EKS, configure kubeconfig with `aws eks update-kubeconfig --region <region>
+--name <cluster_name>`. For kubeadm, connect to the control plane through Session
+Manager and use `/etc/kubernetes/admin.conf` to set up an administrative Kubernetes
+client.
 
-## Autoscaling de nodes no EKS com Karpenter
+## EKS node autoscaling with Karpenter
 
-O módulo `modules/eks` cria a parte AWS do [Karpenter](https://karpenter.sh): a role
-IAM do controller (via EKS Pod Identity), a role dos nodes com sua access entry, a
-fila SQS de interrupções com as regras do EventBridge e a tag `karpenter.sh/discovery`
-nas sub-redes privadas e no security group do cluster. O managed node group continua
-existindo como base fixa e roda o próprio Karpenter e o CoreDNS. Os nodes extras são
-criados e removidos pelo Karpenter conforme houver pods pendentes.
+The `modules/eks` module creates the AWS side of [Karpenter](https://karpenter.sh):
+the controller IAM role (through EKS Pod Identity), the node role with its access
+entry, the SQS interruption queue with its EventBridge rules, and the
+`karpenter.sh/discovery` tag on the private subnets and the cluster security group.
+The managed node group stays as a fixed base and runs Karpenter itself and CoreDNS.
+Karpenter creates and removes the extra nodes as pods become pending.
 
-Depois do `tofu apply`, a partir de uma máquina com acesso à API do cluster:
+After `tofu apply`, from a machine that can reach the cluster API:
 
 ```sh
-aws eks update-kubeconfig --region <região> --name "$(tofu output -raw cluster_name)"
+aws eks update-kubeconfig --region <region> --name "$(tofu output -raw cluster_name)"
 eval "$(tofu output -raw karpenter_helm_command)"
 tofu output -raw karpenter_manifests | kubectl apply -f -
 ```
 
-A versão do chart (`karpenter_version`) precisa ser compatível com
-`kubernetes_version` (consulte https://karpenter.sh/docs/upgrading/compatibility).
-`karpenter_cpu_limit` limita o total de vCPUs que o Karpenter pode criar.
-Para usar spot, defina `karpenter_capacity_types = ["on-demand", "spot"]`; a
-conta precisa ter a service-linked role `AWSServiceRoleForEC2Spot`.
+The chart version (`karpenter_version`) must be compatible with
+`kubernetes_version` (see https://karpenter.sh/docs/upgrading/compatibility).
+`karpenter_cpu_limit` caps the total vCPUs Karpenter may create.
+To use spot, set `karpenter_capacity_types = ["on-demand", "spot"]`; the account
+needs the `AWSServiceRoleForEC2Spot` service-linked role.
 
-Antes de destruir o cluster, apague o NodePool (`kubectl delete nodepool default`)
-para que o Karpenter encerre as instâncias que criou, pois elas não fazem parte do
-estado do OpenTofu.
+Before destroying the cluster, delete the NodePool (`kubectl delete nodepool default`)
+so Karpenter terminates the instances it created, since they are not part of the
+OpenTofu state.
 
-## Entrada de tráfego no EKS: ALB + Traefik
+## EKS ingress: ALB + Traefik
 
-O tráfego externo entra por um único ALB, criado pelo AWS Load Balancer Controller, que
-encaminha tudo direto para os IPs dos pods do Traefik (`target-type: ip`). O Traefik roteia
-para as aplicações pela Gateway API (`HTTPRoute`), por `IngressRoute` ou por `Ingress` comum,
-já que ele é o IngressClass padrão. O módulo cria a role IAM do controller via EKS Pod
-Identity, e a policy em `modules/eks/policies/` é a oficial da versão do chart em uso.
+External traffic enters through a single ALB, created by the AWS Load Balancer
+Controller, which forwards everything straight to the Traefik pod IPs
+(`target-type: ip`). Traefik routes to applications through the Gateway API
+(`HTTPRoute`), through `IngressRoute`, or through a plain `Ingress`, since it is the
+default IngressClass. The module creates the controller IAM role through EKS Pod
+Identity, and the policy in `modules/eks/policies/` is the official one for the chart
+version in use.
 
-Depois do `tofu apply`, a partir de uma máquina com acesso à API do cluster:
+After `tofu apply`, from a machine that can reach the cluster API:
 
 ```sh
 eval "$(tofu output -raw ingress_install_commands)"
 tofu output -raw ingress_manifests | kubectl apply -f -
-kubectl apply -f ingress/whoami.yaml   # aplicação de demonstração em /whoami
+kubectl apply -f ingress/whoami.yaml   # demo application at /whoami
 curl "http://$(kubectl -n traefik get ingress traefik -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')/whoami"
 ```
 
-O ALB só aceita os CIDRs de `alb_allowed_cidrs`, ou os de `admin_cidrs` se a lista estiver
-vazia. Para publicar uma aplicação, crie um `HTTPRoute` que aponte para o Gateway
-`traefik-gateway` (namespace `traefik`, listener `web`), como em `ingress/whoami.yaml`.
-O Traefik confia nos headers `X-Forwarded-*` vindos da VPC, então as aplicações recebem o IP
-real do cliente como primeiro valor de `X-Forwarded-For`.
+The ALB only accepts the CIDRs in `alb_allowed_cidrs`, or those in `admin_cidrs` when
+the list is empty. To publish an application, create an `HTTPRoute` that points to
+the `traefik-gateway` Gateway (namespace `traefik`, listener `web`), as in
+`ingress/whoami.yaml`. Traefik trusts `X-Forwarded-*` headers coming from the VPC, so
+applications get the real client IP as the first value of `X-Forwarded-For`.
 
-O dashboard do Traefik fica em `http://<ALB>/traefik/dashboard/`. Ele não tem autenticação
-própria: só fica protegido porque o security group do ALB aceita apenas `alb_allowed_cidrs`.
-Se abrir o ALB para a internet, proteja o dashboard antes, com um middleware de autenticação,
-ou desligue `ingressRoute.dashboard` em `ingress/traefik-values.yaml`.
+The Traefik dashboard is at `http://<ALB>/traefik/dashboard/`. It has no
+authentication of its own: it is only protected because the ALB security group
+accepts just `alb_allowed_cidrs`. If you open the ALB to the internet, protect the
+dashboard first with an authentication middleware, or turn off
+`ingressRoute.dashboard` in `ingress/traefik-values.yaml`.
 
-Antes de destruir o cluster, apague o Ingress (`kubectl -n traefik delete ingress traefik`).
-O ALB e seus security groups são criados pelo controller, não fazem parte do estado do
-OpenTofu e impediriam a remoção da VPC.
+Before destroying the cluster, delete the Ingress (`kubectl -n traefik delete ingress traefik`).
+The ALB and its security groups are created by the controller, are not part of the
+OpenTofu state, and would block the VPC deletion.
 
-## Considerações operacionais
+## Operational notes
 
-O módulo kubeadm cria um único control plane, portanto não oferece alta
-disponibilidade do plano de controle. O bootstrap usa Calico e um token de junção
-temporário guardado no Systems Manager Parameter Store. A API fica acessível pelo
-Elastic IP do control plane, limitada a `admin_cidrs`; nodes não têm SSH aberto.
-Use AWS Systems Manager Session Manager para administração das instâncias.
+The kubeadm module creates a single control plane, so the control plane is not
+highly available. Bootstrap uses Calico and a temporary join token stored in Systems
+Manager Parameter Store. The API is reachable through the control plane Elastic IP,
+limited to `admin_cidrs`; nodes have no SSH open. Use AWS Systems Manager Session
+Manager to administer the instances.
 
-Ambos os módulos podem incorrer em custos AWS. Em particular, EKS, NAT Gateway,
-Elastic IP, EC2, volumes EBS e transferência de dados são cobrados. A configuração
-`single_nat_gateway` do EKS economiza em ambientes menores, mas reduz a resiliência
-de saída entre zonas. Planeje backups, upgrades, monitoramento e acesso antes de
-usar em produção.
+Both modules can incur AWS costs. In particular, EKS, NAT Gateway, Elastic IP, EC2,
+EBS volumes and data transfer are billed. The EKS `single_nat_gateway` setting saves
+money in smaller environments but reduces egress resilience across zones. Plan
+backups, upgrades, monitoring and access before using it in production.
